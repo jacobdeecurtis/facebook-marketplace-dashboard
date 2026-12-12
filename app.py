@@ -141,6 +141,26 @@ def daily_listing_counts(df_listings: pd.DataFrame, plot_start_date: pd.Timestam
     return all_daily_listings[all_daily_listings["Listing_Date"] >= plot_start_date]
 
 
+def build_monthly_listings_figure(daily_listings: pd.DataFrame) -> go.Figure:
+    totals = daily_listings.resample("MS", on="Listing_Date")["number_of_listings"].sum()
+    fig = go.Figure(go.Bar(
+        x=totals.index.strftime("%b %Y"),
+        y=totals,
+        marker_color="#2563eb",
+        texttemplate="%{y:,d}",
+        textposition="outside",
+        cliponaxis=False,
+        hovertemplate="%{x}<br>Listings: %{y:,d}<extra></extra>",
+    ))
+    fig.update_layout(
+        xaxis_type="category",
+        yaxis=dict(title="Listings", rangemode="tozero"),
+        margin=dict(t=40),
+        height=340,
+    )
+    return fig
+
+
 def build_daily_listings_figure(daily_listings: pd.DataFrame) -> go.Figure:
     fig = go.Figure(
         data=[
@@ -1661,6 +1681,9 @@ with tab_listings:
         daily_listings = daily_listing_counts(df_listings, plot_start_date)
         if not daily_listings.empty:
             st.plotly_chart(build_daily_listings_figure(daily_listings), use_container_width=True)
+            st.subheader("Listings per month")
+            st.caption(f"Includes listings from {plot_start_date:%B %d, %Y} through {daily_listings['Listing_Date'].max():%B %d, %Y}.")
+            st.plotly_chart(build_monthly_listings_figure(daily_listings), use_container_width=True)
         else:
             st.info(f"No listings found on or after {plot_start_date:%Y-%m-%d}.")
     else:
