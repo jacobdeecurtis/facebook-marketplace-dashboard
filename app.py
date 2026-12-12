@@ -164,7 +164,15 @@ def build_daily_listings_figure(daily_listings: pd.DataFrame) -> go.Figure:
         hovermode="x unified",
         plot_bgcolor="white",
         paper_bgcolor="white",
-        xaxis=dict(tickformat="%Y-%m-%d", dtick="D1"),
+        xaxis=dict(
+            type="date",
+            tickmode="auto",
+            tickangle=0,
+            tickformatstops=[
+                dict(dtickrange=[None, "M1"], value="%b %d\n%Y"),
+                dict(dtickrange=["M1", None], value="%b\n%Y"),
+            ],
+        ),
     )
     return fig
 
