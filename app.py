@@ -1158,27 +1158,28 @@ def build_cumulative_profit_projection(daily: pd.DataFrame) -> go.Figure:
 
 
 def build_cumulative_profit_yoy_comparison(daily: pd.DataFrame) -> go.Figure:
-    comparison_start_month = 8
-    comparison_start_day = 19
-    comparison_years = [2025, 2026]
-
     actual = daily.sort_values("date").copy()
-    actual["year"] = actual["date"].dt.year
-    actual = actual[actual["year"].isin(comparison_years)].copy()
-    actual["comparison_start"] = pd.to_datetime(
-        actual["year"].astype(str) + f"-{comparison_start_month:02d}-{comparison_start_day:02d}"
-    )
-    actual = actual[actual["date"] >= actual["comparison_start"]].copy()
+    dates = actual["date"].dt
+    before_start = (dates.month < 8) | ((dates.month == 8) & (dates.day < 19))
+    actual["year"] = dates.year - before_start.astype(int)
+    comparison_years = actual["year"].unique()
 
+    # Use a shared calendar containing Feb 29 so March through August stay aligned.
+    calendar_start = datetime(1999, 8, 19)
+    calendar_end = datetime(2000, 8, 18)
+    aligned = pd.to_datetime(
+        (1999 + before_start.astype(int)).astype(str) + dates.strftime("-%m-%d")
+    )
+    actual["days_since_start"] = (aligned - calendar_start).dt.days
     fig = go.Figure()
 
     if not actual.empty:
-        actual["days_since_start"] = (actual["date"] - actual["comparison_start"]).dt.days
         actual["cumulative_comparison_profit"] = (
             actual.groupby("year")["daily_net_profit"].cumsum()
         )
 
         for year in comparison_years:
+            label = f"{year}–{year + 1}"
             year_data = actual[actual["year"] == year].copy()
             if year_data.empty:
                 continue
@@ -1187,7 +1188,7 @@ def build_cumulative_profit_yoy_comparison(daily: pd.DataFrame) -> go.Figure:
                 x=year_data["days_since_start"],
                 y=year_data["cumulative_comparison_profit"],
                 mode="lines+markers",
-                name=str(year),
+                name=label,
                 customdata=np.stack(
                     (
                         year_data["date"].dt.strftime("%b %d, %Y"),
@@ -1234,18 +1235,19 @@ def build_cumulative_profit_yoy_comparison(daily: pd.DataFrame) -> go.Figure:
                 x=[last_row["days_since_start"]],
                 y=[last_row["cumulative_comparison_profit"]],
                 mode="text",
-                text=[f"{year}: ${last_row['cumulative_comparison_profit']:,.0f}"],
+                text=[f"{label}: ${last_row['cumulative_comparison_profit']:,.0f}"],
                 textposition="top center",
                 showlegend=False,
                 textfont=dict(size=10, weight="bold"),
             ))
 
-    max_days = int(actual["days_since_start"].max()) if not actual.empty else 0
-    tick_days = list(range(0, max_days + 1, 14))
-    if max_days not in tick_days:
-        tick_days.append(max_days)
+    max_days = (calendar_end - calendar_start).days
+    tick_days = [0] + [
+        (month - calendar_start).days
+        for month in pd.date_range(calendar_start, calendar_end, freq="MS")
+    ] + [max_days]
     tick_text = [
-        (datetime(2000, comparison_start_month, comparison_start_day) + pd.Timedelta(days=day)).strftime("%b %d")
+        (calendar_start + pd.Timedelta(days=day)).strftime("%b %d")
         for day in tick_days
     ]
 
@@ -1258,11 +1260,11 @@ def build_cumulative_profit_yoy_comparison(daily: pd.DataFrame) -> go.Figure:
         line=dict(color="Grey", width=2, dash="dash"),
     )
     fig.update_layout(
-        title="Daily Cumulative Net Profit, Year over Year from August 19",
-        xaxis_title="Days Since August 19",
+        title="Daily Cumulative Net Profit, August 19 through August 18",
+        xaxis_title="Comparison year starting August 19",
         yaxis_title="Cumulative Net Profit",
         hovermode="x unified",
-        xaxis=dict(tickmode="array", tickvals=tick_days, ticktext=tick_text),
+        xaxis=dict(range=[-5, max_days + 5], tickmode="array", tickvals=tick_days, ticktext=tick_text),
         yaxis=dict(tickformat="$,.0f"),
         legend=dict(
             orientation="h",
