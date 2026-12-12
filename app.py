@@ -66,8 +66,9 @@ def import_auction_data() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
 
     df_costs["Auction_Date"] = pd.to_datetime(df_costs["Auction_Date"], format="%m/%d/%Y", errors="coerce")
     df_costs["auction_cost"] = money_to_number(df_costs["Spent"])
+    df_costs["Inventory_Count"] = pd.to_numeric(df_costs.get("Inventory_Count"), errors="coerce")
     df_costs = (
-        df_costs.dropna(subset=["Auction_Date"])[["Auction_Number", "Auction_Date", "auction_cost"]]
+        df_costs.dropna(subset=["Auction_Date"])[["Auction_Number", "Auction_Date", "auction_cost", "Inventory_Count"]]
         .copy()
     )
     auction_number = df_costs["Auction_Number"].astype("string").str.strip()
@@ -76,7 +77,7 @@ def import_auction_data() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     df_auction_cost = df_costs[has_auction_number].copy()
     df_other_cost = df_costs[~has_auction_number].copy()
 
-    merged_df = pd.merge(df_google_sheet, df_auction_cost, on="Auction_Date", how="left")
+    merged_df = pd.merge(df_google_sheet, df_auction_cost.drop(columns="Inventory_Count"), on="Auction_Date", how="left")
     return merged_df, df_auction_cost, df_other_cost
 
 
@@ -89,7 +90,7 @@ def import_listings_data() -> pd.DataFrame:
 
     if "Auction_Date" in df_listings.columns:
         df_listings["Auction_Date"] = pd.to_datetime(df_listings["Auction_Date"], errors="coerce")
-    df_listings["Listing_Timestamp"] = pd.to_datetime(df_listings["Listing_Date"], errors="coerce")
+    df_listings["Listing_Timestamp"] = pd.to_datetime(df_listings["Listing_Date"], format="mixed", errors="coerce")
     df_listings["Listing_Date"] = df_listings["Listing_Timestamp"].dt.normalize()
     return df_listings
 
@@ -282,6 +283,66 @@ def auction_to_listing_records(df_listings: pd.DataFrame) -> pd.DataFrame:
         records["Listing_Date"] - records["Auction_Date"]
     ).dt.days
     return records[records["days_from_auction_to_listing"] >= 0].copy()
+
+
+def listing_milestones(auctions, records, today):
+    """Count dated listings by auction day, including each deadline."""
+    dates = pd.DatetimeIndex(auctions["Auction_Date"].dropna().unique()).sort_values(ascending=False)
+    dates = dates[dates <= today]
+    valid = records[records["Listing_Date"] <= today]
+    counts = pd.DataFrame(index=dates)
+    for day in (7, 14, 30):
+        early = valid[valid["days_from_auction_to_listing"] <= day]
+        counts[day] = early.groupby("Auction_Date").size().reindex(dates, fill_value=0)
+    counts["Listed"] = valid.groupby("Auction_Date").size().reindex(dates, fill_value=0)
+    return counts
+
+
+def listing_progress(counts, totals, today):
+    rows = []
+    for date, row in counts.iterrows():
+        total = totals.get(date)
+        known = pd.notna(total) and total > 0 and total % 1 == 0 and total >= row["Listed"]
+        result = {"Auction": date.strftime("%Y-%m-%d"), "Listed": int(row["Listed"])}
+        for day in (7, 14, 30):
+            value = f"{row[day] / total:.1%}" if known else f"{row[day]} listed"
+            result[f"By day {day}"] = value if (today - date).days >= day else "Pending"
+        result["Still unlisted"] = (
+            f"{1 - row['Listed'] / total:.1%}" if known
+            else "Check total" if pd.notna(total) else "Unknown"
+        )
+        rows.append(result)
+    return pd.DataFrame(rows)
+
+
+def show_listing_milestones(auctions, records):
+    today = pd.Timestamp(datetime.now(ZoneInfo("America/Denver")).date())
+    counts = listing_milestones(auctions, records, today)
+    if counts.empty:
+        return
+    st.markdown("**Listing progress by auction**")
+    st.caption(
+        "Counts include dated listings through each deadline. Pending means the auction is too recent. "
+        "Missing listing history can understate progress. Only use percentages where each listed item has one dated row."
+    )
+    totals = auctions.groupby("Auction_Date")["Inventory_Count"].sum(min_count=1).reindex(counts.index)
+    with st.expander("Enter inventory totals to see percentages", expanded=False):
+        st.caption(
+            "Enter all items intended for listing, including those still unlisted. "
+            "Edits last for this session. For permanent totals, use the Inventory_Count column in Auctions."
+        )
+        inputs = pd.DataFrame({
+            "Auction": counts.index.strftime("%Y-%m-%d"),
+            "Listed": counts["Listed"].to_numpy(),
+            "Total items": totals.to_numpy(dtype=float),
+        })
+        edited = st.data_editor(
+            inputs, hide_index=True, disabled=["Auction", "Listed"],
+            column_config={"Total items": st.column_config.NumberColumn(min_value=1, step=1)},
+            key="auction_inventory_totals",
+        )
+    totals = pd.Series(edited["Total items"].to_numpy(), index=counts.index)
+    st.dataframe(listing_progress(counts, totals, today), hide_index=True, use_container_width=True)
 
 
 def build_monthly_auction_to_listing_trend(records: pd.DataFrame) -> go.Figure:
@@ -1372,6 +1433,8 @@ with st.sidebar:
 
 try:
     df, df_auction_cost, df_other_cost = import_auction_data()
+    auction_inventory = df_auction_cost[["Auction_Date", "Inventory_Count"]].copy()
+    df_auction_cost = df_auction_cost.drop(columns="Inventory_Count")
 except Exception as e:
     st.error("Could not load the Google Sheet. Make sure the sheet is shared/public or accessible as CSV.")
     st.exception(e)
@@ -1615,6 +1678,8 @@ with tab_listings:
             st.info("No same-day listing intervals between 1 minute and 1 hour were found.")
 
     st.subheader("Auction to listing timing")
+    if listings_load_error is None and "Auction_Date" in df_listings and "Listing_Date" in df_listings:
+        show_listing_milestones(auction_inventory, auction_listing_records)
     if not auction_listing_records.empty:
         auction_listing_days = auction_listing_records["days_from_auction_to_listing"]
         auction_listing_metric_cols = st.columns(4)
