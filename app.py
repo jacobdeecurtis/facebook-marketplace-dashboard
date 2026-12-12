@@ -287,7 +287,7 @@ def auction_to_listing_records(df_listings: pd.DataFrame) -> pd.DataFrame:
 def build_monthly_auction_to_listing_trend(records: pd.DataFrame) -> go.Figure:
     # Keep empty months so changes always compare consecutive calendar months.
     monthly = (
-        records.resample("MS", on="Listing_Date")["days_from_auction_to_listing"]
+        records.resample("MS", on="Auction_Date")["days_from_auction_to_listing"]
         .agg(["mean", "count"])
     )
     changes = monthly["mean"].diff().map(
@@ -307,7 +307,7 @@ def build_monthly_auction_to_listing_trend(records: pd.DataFrame) -> go.Figure:
         ),
     ))
     fig.update_layout(
-        title="Mean days by listing month",
+        title="Mean days to list by auction month",
         xaxis=dict(type="date", tickformat="%b\n%Y", tick0=monthly.index[0],
                    dtick="M1" if len(monthly) <= 6 else None),
         yaxis=dict(title="Days from auction to listing", rangemode="tozero"),
@@ -1623,7 +1623,10 @@ with tab_listings:
         auction_listing_metric_cols[2].metric("Median Days", f"{auction_listing_days.median():.1f}")
         auction_listing_metric_cols[3].metric("Max Days", f"{auction_listing_days.max():.0f}")
         st.plotly_chart(build_monthly_auction_to_listing_trend(auction_listing_records), use_container_width=True)
-        st.caption("Tap or hover over a month to see the change from the previous month. Lower means faster listing.")
+        st.caption(
+            "Each item counts toward the month you bought it. Only listed items are included, "
+            "so earlier averages can change as you list more inventory. Tap or hover to compare months."
+        )
         st.plotly_chart(build_auction_to_listing_distribution(auction_listing_records), use_container_width=True)
     else:
         st.info("No listings with both an auction date and listing date were found.")
