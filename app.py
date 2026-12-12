@@ -705,7 +705,6 @@ def build_single_auction_cumulative_profit_figure(
     auction_date: pd.Timestamp,
     x_range: list[float],
     y_range: list[float],
-    top_product_names: list[str] | None = None,
     performance: dict[str, object] | None = None,
 ) -> go.Figure:
     df_auction = (
@@ -764,27 +763,6 @@ def build_single_auction_cumulative_profit_figure(
         y1=0,
         line=dict(color="Red", width=2, dash="dash"),
     )
-    if top_product_names:
-        product_text = "<br>".join(
-            f"{rank}. {escape(product_name)}"
-            for rank, product_name in enumerate(top_product_names[:5], start=1)
-        )
-        fig.add_annotation(
-            xref="paper",
-            yref="paper",
-            x=0.98,
-            y=0.02,
-            xanchor="right",
-            yanchor="bottom",
-            align="left",
-            text=f"<b>Top 5 by items sold</b><br>{product_text}",
-            showarrow=False,
-            bordercolor="#D9DEE8",
-            borderwidth=1,
-            borderpad=8,
-            bgcolor="rgba(255, 255, 255, 0.88)",
-            font=dict(size=12, color="#1F2937"),
-        )
     fig.add_annotation(
         xref="paper",
         yref="paper",
@@ -1543,11 +1521,17 @@ with tab_auctions:
                     auction_timestamp,
                     cumulative_profit_x_range,
                     cumulative_profit_y_range,
-                    product_names,
                     auction_performance.get(auction_timestamp.normalize()),
                 ),
                 use_container_width=True,
             )
+            if product_names:
+                items = "".join(f"<li>{escape(name)}</li>" for name in product_names[:5])
+                st.html(
+                    '<div style="overflow-wrap:anywhere; font-size:0.9rem">'
+                    "<strong>Top 5 by items sold</strong>"
+                    f'<ol style="padding-left:1.5rem">{items}</ol></div>'
+                )
     else:
         st.info("No product sales data found.")
 
