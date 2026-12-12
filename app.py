@@ -1102,6 +1102,37 @@ def build_cumulative_profit_projection(daily: pd.DataFrame) -> go.Figure:
     return fig
 
 
+def build_profit_comparison_bars(daily: pd.DataFrame, today: pd.Timestamp) -> go.Figure:
+    start = pd.Timestamp(today.year, 8, 19)
+    year = pd.DateOffset(years=1)
+    if today < start:
+        start -= year
+
+    labels, totals = [], []
+    for first, last in [(start - year, today - year), (start, today)]:
+        labels.append(f"{first:%b %d, %Y}<br>to {last:%b %d, %Y}")
+        period = daily["date"].between(first, last)
+        totals.append(daily.loc[period, "daily_net_profit"].sum())
+
+    fig = go.Figure(go.Bar(
+        x=labels,
+        y=totals,
+        marker_color=["#0068c9", "#ff9f9f"],
+        texttemplate="%{y:$,.0f}",
+        textposition="outside",
+        cliponaxis=False,
+        hovertemplate="%{x}<br>Net profit %{y:$,.2f}<extra></extra>",
+    ))
+    fig.update_layout(
+        title="Net profit since August 19",
+        height=330,
+        bargap=0.55,
+        yaxis=dict(tickformat="$,.0f", rangemode="tozero", zeroline=True),
+        margin=dict(t=65, b=70),
+    )
+    return fig
+
+
 def build_cumulative_profit_yoy_comparison(daily: pd.DataFrame) -> go.Figure:
     actual = daily.sort_values("date").copy()
     dates = actual["date"].dt
@@ -1441,6 +1472,10 @@ with tab_overview:
     profit_daily = daily_profit(filtered, df_total_cost)
     if not profit_daily.empty:
         st.plotly_chart(build_cumulative_profit_yoy_comparison(profit_daily), use_container_width=True)
+        today = pd.Timestamp(datetime.now(ZoneInfo("America/Denver")).date())
+        # Keep both comparison windows complete even if the sidebar excludes sales.
+        comparison_daily = profit_daily if len(filtered) == len(df) else daily_profit(df, df_total_cost)
+        st.plotly_chart(build_profit_comparison_bars(comparison_daily, today), use_container_width=True)
         st.plotly_chart(build_cumulative_profit_projection(profit_daily), use_container_width=True)
     else:
         st.info("No profit data found for this date range.")
