@@ -177,12 +177,11 @@ def build_daily_listings_figure(daily_listings: pd.DataFrame) -> go.Figure:
     return fig
 
 
-def weekly_average_listing_duration(df_listings: pd.DataFrame) -> pd.DataFrame:
-    """Returns weekly average minutes between adjacent same-day listing timestamps."""
+def monthly_average_listing_duration(df_listings: pd.DataFrame) -> pd.DataFrame:
+    """Returns monthly average minutes between adjacent same-day listing timestamps."""
     output_columns = [
-        "week_start",
-        "week_end",
-        "week_label",
+        "month_start",
+        "month_label",
         "avg_minutes_to_list",
         "interval_count",
         "avg_minutes_label",
@@ -208,42 +207,41 @@ def weekly_average_listing_duration(df_listings: pd.DataFrame) -> pd.DataFrame:
     if listing_durations.empty:
         return pd.DataFrame(columns=output_columns)
 
-    listing_durations["week_start"] = (
-        listing_durations["Listing_Timestamp"].dt.to_period("W-SUN").apply(lambda period: period.start_time)
+    listing_durations["month_start"] = (
+        listing_durations["Listing_Timestamp"].dt.to_period("M").dt.to_timestamp()
     )
-    weekly = (
-        listing_durations.groupby("week_start", as_index=False)
+    monthly = (
+        listing_durations.groupby("month_start", as_index=False)
         .agg(
             avg_minutes_to_list=("minutes_to_list", "mean"),
             interval_count=("minutes_to_list", "count"),
         )
-        .sort_values("week_start")
+        .sort_values("month_start")
     )
-    weekly["week_end"] = weekly["week_start"] + pd.Timedelta(days=6)
-    weekly["week_label"] = weekly.apply(format_week_label, axis=1)
-    weekly["avg_minutes_label"] = weekly["avg_minutes_to_list"].map(lambda value: f"{value:.1f}")
-    return weekly[output_columns]
+    monthly["month_label"] = monthly["month_start"].dt.strftime("%b %Y")
+    monthly["avg_minutes_label"] = monthly["avg_minutes_to_list"].map(lambda value: f"{value:.1f}")
+    return monthly[output_columns]
 
 
-def build_average_listing_duration_figure(weekly_listing_duration: pd.DataFrame) -> go.Figure:
-    total_intervals = weekly_listing_duration["interval_count"].sum()
+def build_average_listing_duration_figure(monthly_listing_duration: pd.DataFrame) -> go.Figure:
+    total_intervals = monthly_listing_duration["interval_count"].sum()
     overall_average = (
-        (weekly_listing_duration["avg_minutes_to_list"] * weekly_listing_duration["interval_count"]).sum()
+        (monthly_listing_duration["avg_minutes_to_list"] * monthly_listing_duration["interval_count"]).sum()
         / total_intervals
         if total_intervals
         else 0
     )
     fig = px.bar(
-        weekly_listing_duration,
-        x="week_label",
+        monthly_listing_duration,
+        x="month_label",
         y="avg_minutes_to_list",
         text="avg_minutes_label",
         title=(
-            "Average Time to List a Product by Week"
+            "Average Time to List a Product by Month"
             f"<br><sup>Overall average: {overall_average:.1f} minutes between listings</sup>"
         ),
         hover_data={
-            "week_label": True,
+            "month_label": True,
             "avg_minutes_to_list": ":.1f",
             "interval_count": True,
         },
@@ -256,9 +254,9 @@ def build_average_listing_duration_figure(weekly_listing_duration: pd.DataFrame)
     )
     fig.update_layout(
         font=dict(color="#111827", size=13),
-        xaxis_title="Week",
+        xaxis_title="Month",
         yaxis_title="Average minutes between listings",
-        xaxis_tickangle=-45,
+        xaxis_type="category",
         plot_bgcolor="white",
         paper_bgcolor="white",
         title_font=dict(color="#111827", size=20),
@@ -1574,10 +1572,10 @@ with tab_listings:
 
     st.subheader("Average time to list")
     if listings_load_error is None and not df_listings.empty:
-        weekly_listing_duration = weekly_average_listing_duration(df_listings)
-        if not weekly_listing_duration.empty:
+        monthly_listing_duration = monthly_average_listing_duration(df_listings)
+        if not monthly_listing_duration.empty:
             st.plotly_chart(
-                build_average_listing_duration_figure(weekly_listing_duration),
+                build_average_listing_duration_figure(monthly_listing_duration),
                 use_container_width=True,
             )
         else:
