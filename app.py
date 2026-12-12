@@ -284,6 +284,39 @@ def auction_to_listing_records(df_listings: pd.DataFrame) -> pd.DataFrame:
     return records[records["days_from_auction_to_listing"] >= 0].copy()
 
 
+def build_monthly_auction_to_listing_trend(records: pd.DataFrame) -> go.Figure:
+    # Keep empty months so changes always compare consecutive calendar months.
+    monthly = (
+        records.resample("MS", on="Listing_Date")["days_from_auction_to_listing"]
+        .agg(["mean", "count"])
+    )
+    changes = monthly["mean"].diff().map(
+        lambda days: "N/A" if pd.isna(days) else f"{days:+.1f} days"
+    )
+    fig = go.Figure(go.Scatter(
+        x=monthly.index,
+        y=monthly["mean"],
+        mode="lines+markers",
+        marker=dict(size=8, color="#2563eb"),
+        connectgaps=False,
+        customdata=list(zip(changes, monthly["count"])),
+        hovertemplate=(
+            "<b>%{x|%B %Y}</b><br>Mean: %{y:.1f} days"
+            "<br>Change from previous month: %{customdata[0]}"
+            "<br>Matched listings: %{customdata[1]}<extra></extra>"
+        ),
+    ))
+    fig.update_layout(
+        title="Mean days by listing month",
+        xaxis=dict(type="date", tickformat="%b\n%Y", tick0=monthly.index[0],
+                   dtick="M1" if len(monthly) <= 6 else None),
+        yaxis=dict(title="Days from auction to listing", rangemode="tozero"),
+        hovermode="x",
+        height=340,
+    )
+    return fig
+
+
 def build_auction_to_listing_distribution(records: pd.DataFrame) -> go.Figure:
     max_days = int(records["days_from_auction_to_listing"].max())
     timing_days = records["days_from_auction_to_listing"]
@@ -1589,6 +1622,8 @@ with tab_listings:
         auction_listing_metric_cols[1].metric("Mean Days", f"{auction_listing_days.mean():.1f}")
         auction_listing_metric_cols[2].metric("Median Days", f"{auction_listing_days.median():.1f}")
         auction_listing_metric_cols[3].metric("Max Days", f"{auction_listing_days.max():.0f}")
+        st.plotly_chart(build_monthly_auction_to_listing_trend(auction_listing_records), use_container_width=True)
+        st.caption("Tap or hover over a month to see the change from the previous month. Lower means faster listing.")
         st.plotly_chart(build_auction_to_listing_distribution(auction_listing_records), use_container_width=True)
     else:
         st.info("No listings with both an auction date and listing date were found.")
