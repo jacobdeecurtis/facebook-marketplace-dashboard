@@ -478,7 +478,9 @@ def filter_auction_tab_summary(summary: pd.DataFrame) -> pd.DataFrame:
     return summary[~auction_dates.isin(excluded_dates)].copy()
 
 
-def auction_performance_lookup(summary: pd.DataFrame) -> dict[pd.Timestamp, dict[str, object]]:
+def auction_performance_lookup(
+    summary: pd.DataFrame, sales: pd.DataFrame, today: pd.Timestamp
+) -> dict[pd.Timestamp, dict[str, object]]:
     """Returns per-auction profit stats keyed by normalized auction date."""
     if summary.empty:
         return {}
@@ -491,30 +493,32 @@ def auction_performance_lookup(summary: pd.DataFrame) -> dict[pd.Timestamp, dict
     if ranked.empty:
         return {}
 
-    rankable = ranked.dropna(subset=["profit_to_cost"]).copy()
-    rankable = rankable.sort_values(["profit_to_cost", "profit"], ascending=[False, False])
-    rankable["profit_to_cost_rank"] = range(1, len(rankable) + 1)
-    ranked = ranked.merge(
-        rankable[["Auction_Date", "profit_to_cost_rank"]],
-        on="Auction_Date",
-        how="left",
-    )
-
-    total_ranked_auctions = len(rankable)
-    return {
-        row["Auction_Date"]: {
-            "profit": row["profit"],
-            "profit_to_cost": row["profit_to_cost"],
-            "rank": row["profit_to_cost_rank"],
-            "rank_total": total_ranked_auctions,
-        }
+    costs = ranked.groupby("Auction_Date")["auction_cost"].sum()
+    ages = (today - costs.index).days
+    eligible = costs[(costs > 0) & (ages >= 0)]
+    sale_days = (sales["sale_date"].dt.normalize() - sales["Auction_Date"].dt.normalize()).dt.days
+    performance = {
+        row["Auction_Date"]: {"profit": row["profit"], "profit_to_cost": row["profit_to_cost"]}
         for _, row in ranked.iterrows()
     }
+
+    # Compare each auction at its current age, freezing mature results at day 90.
+    checkpoints = pd.Series((today - eligible.index).days, index=eligible.index).clip(upper=90)
+    for day, targets in checkpoints.groupby(checkpoints):
+        peers = eligible[checkpoints >= day]
+        revenue = sales.loc[sale_days.between(0, day)].groupby("Auction_Date")["revenue"].sum()
+        returns = (revenue.reindex(peers.index, fill_value=0) - peers) / peers
+        ranks = returns.round(10).rank(method="min", ascending=False)
+        for date in targets.index:
+            performance[date].update(
+                day=day, day_return=returns.at[date], rank=ranks.at[date], rank_total=len(peers)
+            )
+    return performance
 
 
 def auction_performance_subtitle(performance: dict[str, object] | None) -> str:
     if not performance:
-        return "Profit: N/A | Profit / Cost: N/A | Profit / Cost Rank: N/A"
+        return "Profit: N/A | Profit / Cost: N/A | Age-adjusted rank: N/A"
 
     profit = performance.get("profit")
     profit_to_cost = performance.get("profit_to_cost")
@@ -525,13 +529,16 @@ def auction_performance_subtitle(performance: dict[str, object] | None) -> str:
     profit_to_cost_label = "N/A" if pd.isna(profit_to_cost) else f"{profit_to_cost:.1%}"
     rank_label = (
         "N/A"
-        if pd.isna(rank) or not rank_total
+        if pd.isna(rank) or rank_total < 2
         else f"#{int(rank)} of {int(rank_total)}"
     )
+    comparison = "Age-adjusted rank: N/A"
+    if "day" in performance:
+        comparison = f"Day {performance['day']} ROI: {performance['day_return']:.1%} | Rank: {rank_label}"
     return (
         f"Profit: {profit_label} | "
         f"Profit / Cost: {profit_to_cost_label} | "
-        f"Profit / Cost Rank: {rank_label}"
+        f"{comparison}"
     )
 
 
@@ -1505,7 +1512,14 @@ with tab_auctions:
 
     st.subheader("Auction charts with top 5 products")
     top_products = top_selling_product_names(filtered)
-    auction_performance = auction_performance_lookup(auction_tab_summary)
+    st.caption(
+        "Rank compares profit divided by cost at the same age, up to day 90. "
+        "Auction day is day 0. Only auctions that reached that day and have a positive cost qualify. "
+        "Rank uses all sales through that day regardless of the sidebar date range."
+    )
+    auction_performance = auction_performance_lookup(
+        auction_tab_summary, df, pd.Timestamp(datetime.now(ZoneInfo("America/Denver")).date())
+    )
     if (
         cumulative_profit_x_range is not None
         and cumulative_profit_y_range is not None
